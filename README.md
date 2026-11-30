@@ -234,3 +234,12 @@ is reused, and the result is never uploaded to the remote repository.
   the standard one, for the tested recipe and its dependencies. The version
   of a recipe is taken from the directory's `index` file, or detected from
   the recipe file names (`<name>_<version>.lua`) when it is not indexed.
+
+## Updating recipes
+
+`lhelper update recipes` fetches the latest `franko/lhelper-recipes` checkout
+directly into the current recipes directory with a shallow clone. On later
+updates it runs `git pull --ff-only` in that checkout; its `.git` directory is
+kept. The first update replaces the existing recipes directory, including any
+local-only recipe files there. The command requires Git and network access to
+`github.com`; it refuses to replace recipes inside an lhelper source checkout.

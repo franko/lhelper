@@ -637,20 +637,55 @@ local function env_source_command(args)
     print(env_dir .. "/" .. env_name .. "/bin/activate")
 end
 
+local LHELPER_RECIPES_REPOSITORY_URL =
+    "https://github.com/franko/lhelper-recipes.git"
+
 local function update_command(args)
-    if args[2] == "recipes" then
-        local recipes_dir = installer.recipes_dir()
-        print("Updating recipes")
-        local branch_name = util.trim(util.capture({"git", "rev-parse",
-            "--abbrev-ref", "HEAD"}, { cwd = recipes_dir }))
-        util.spawn({"git", "fetch", "origin", branch_name}, { cwd = recipes_dir })
-        util.spawn({"git", "checkout", "-q", "-f", branch_name}, { cwd = recipes_dir })
-        util.spawn({"git", "reset", "--hard", "origin/" .. branch_name},
-            { cwd = recipes_dir })
-    else
+    if args[2] ~= "recipes" then
         print(string.format("Usage: %s update recipes", command_name))
         os.exit(1)
     end
+
+    local recipes_dir = installer.recipes_dir()
+    print("Updating recipes")
+
+    local code
+    if util.exists(recipes_dir .. "/.git") then
+        code = util.spawn({"git", "pull", "--ff-only"}, { cwd = recipes_dir })
+    else
+        -- Avoid replacing a recipes subdirectory that belongs to another
+        -- checkout, such as the lhelper source tree in development mode.
+        if util.exists(recipes_dir) then
+            if util.is_dir(recipes_dir) then
+                local prefix, git_code = util.capture({"git", "rev-parse",
+                    "--show-prefix"}, { cwd = recipes_dir })
+                if git_code == 0 and util.trim(prefix) ~= "" then
+                    error("refusing to replace the recipes directory inside another " ..
+                        "Git checkout; run update recipes from an installed lhelper", 0)
+                end
+            end
+
+            local removed, remove_err = util.rm_rf(recipes_dir)
+            if not removed then
+                error("cannot remove the existing recipes directory: " ..
+                    tostring(remove_err), 0)
+            end
+        end
+
+        local parent = util.dirname(recipes_dir)
+        local parent_ok, parent_err = util.mkdir_p(parent)
+        if not parent_ok then
+            error("cannot create recipes parent directory " .. parent .. ": " ..
+                tostring(parent_err), 0)
+        end
+        code = util.spawn({"git", "clone", "--depth", "1",
+            LHELPER_RECIPES_REPOSITORY_URL, recipes_dir})
+    end
+    if code ~= 0 then
+        error("error: updating recipes failed (git exited with status " ..
+            code .. ")", 0)
+    end
+    print("Recipes updated.")
 end
 
 local function register_command(args)

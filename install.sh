@@ -33,7 +33,11 @@ mkdir -p "$DESTDIR/var/lhelper/packages/$LHELPER_PACKAGE_VERSION"
 mkdir -p "$DESTDIR/var/lhelper/digests"
 
 cp "build/lhelper$EXE_SUFFIX" "$DESTDIR/bin"
-cp recipes/index recipes/*.lua "$DESTDIR/share/lhelper/recipes"
+# Keep a recipe checkout created by `lhelper update recipes` intact. On a new
+# installation, seed the directory from the recipes bundled with lhelper.
+if [ ! -e "$DESTDIR/share/lhelper/recipes/.git" ]; then
+    cp recipes/index recipes/*.lua "$DESTDIR/share/lhelper/recipes"
+fi
 cp patch/*.patch "$DESTDIR/share/lhelper/patch"
 cp lhelper-bash-init "$DESTDIR/share/lhelper"
 cp lhelper-shell-init.sh "$DESTDIR/share/lhelper"
