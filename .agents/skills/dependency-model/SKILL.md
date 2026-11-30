@@ -166,5 +166,6 @@ provides("blas " .. netlib_version)
 
 The name used in `dependency()` must be the name other recipes and
 `pkg-config` know: it is looked up both in the registry and, as a fallback,
-with `pkg-config --modversion`. Check `recipes/index` for a recipe of that
-name before inventing one.
+with `pkg-config --modversion`. Check the `index` in the
+`franko/lhelper-recipes` checkout for a recipe of that name before inventing
+one.

@@ -77,6 +77,16 @@ if util.is_file(config_filename) then
     end
 end
 
+local recipe_repository_dir = os.getenv("LH_RECIPES_DIR")
+if not recipe_repository_dir or recipe_repository_dir == "" then
+    if (os.getenv("LHELPER_LUA_DIR") or "") ~= "" then
+        recipe_repository_dir = working_dir .. "/recipes"
+    else
+        recipe_repository_dir = lhelper_dir .. "/recipes"
+    end
+end
+util.setenv("LHELPER_RECIPE_REPOSITORY_DIR", recipe_repository_dir)
+
 for _, dir in ipairs({ working_dir .. "/packages/" .. os.getenv("LHELPER_PACKAGE_VERSION"),
     working_dir .. "/archives", working_dir .. "/digests" }) do
     if not util.is_dir(dir) then
@@ -653,18 +663,7 @@ local function update_command(args)
     if util.exists(recipes_dir .. "/.git") then
         code = util.spawn({"git", "pull", "--ff-only"}, { cwd = recipes_dir })
     else
-        -- Avoid replacing a recipes subdirectory that belongs to another
-        -- checkout, such as the lhelper source tree in development mode.
         if util.exists(recipes_dir) then
-            if util.is_dir(recipes_dir) then
-                local prefix, git_code = util.capture({"git", "rev-parse",
-                    "--show-prefix"}, { cwd = recipes_dir })
-                if git_code == 0 and util.trim(prefix) ~= "" then
-                    error("refusing to replace the recipes directory inside another " ..
-                        "Git checkout; run update recipes from an installed lhelper", 0)
-                end
-            end
-
             local removed, remove_err = util.rm_rf(recipes_dir)
             if not removed then
                 error("cannot remove the existing recipes directory: " ..
@@ -715,7 +714,7 @@ end
 local function list_command(args)
     if args[2] == "recipes" then
         for _, name in ipairs(util.listdir(installer.recipes_dir())) do
-            if name ~= "index" then
+            if util.ends_with(name, ".lua") then
                 print((name:gsub("%.lua$", "")))
             end
         end

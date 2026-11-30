@@ -26,8 +26,8 @@ compiler flags.
   - `md5.lua` — pure Lua MD5 (replaces the md5sum dependency)
   - `util.lua` — filesystem/process/string helpers
 - `tools/embed-lua.c` — build-time generator for the embedded Lua sources.
-- `recipes/` — the Lua recipes (currently freetype2 and sdl2) and the
-  `index` file with the latest version of each package.
+- `franko/lhelper-recipes` — the remote source of all recipes and the version
+  index. It is cloned into lhelper's runtime data directory at installation.
 - `lhelper-bash-init` — the init file of the `activate` subshell.
 - `lhelper-shell-init.sh` — the shell function printed by `shell-init`,
   adding the `source` command to lhelper.
@@ -38,22 +38,22 @@ longer needed; bash is used only for the environment activation subshell.
 
 ## Build and install
 
-Only a C compiler and the basic unix tools are required:
+Only a C compiler and the basic unix tools are required. Installation also
+needs Git and network access to GitHub to fetch the recipes:
 
 ```sh
 sh install.sh <prefix>
 ```
 
-This compiles `build/lhelper` (via `build.sh`) and copies the runtime files
-in `<prefix>/bin` and `<prefix>/share/lhelper`. Works on Linux, macOS and
-Windows/MSYS2. On MSYS2 lhelper is built as an MSYS program with the MSYS2
-gcc (`pacman -S gcc`), so that it inherits the runtime's POSIX emulation,
-and it runs from an MSYS2 shell.
+This compiles `build/lhelper` (via `build.sh`), installs the runtime files,
+and clones the recipe repository into `<prefix>/share/lhelper/recipes`.
+It works on Linux, macOS and Windows/MSYS2. On MSYS2 lhelper is built as an
+MSYS program using MSYS2 gcc (`pacman -S gcc`), so that it inherits the
+runtime's POSIX emulation and runs from an MSYS2 shell.
 
 All runtime modules in `lua/*.lua` are baked into the executable by
 `build.sh`; no separate Lua files or Lua installation are needed to run it.
-Recipes, patches and shell-init files are installed in
-`<prefix>/share/lhelper`.
+Patches and shell-init files are installed in `<prefix>/share/lhelper`.
 
 To run lhelper from the source tree without installing:
 
@@ -64,8 +64,10 @@ LHELPER_LUA_DIR="$PWD/lua" ./build/lhelper <command> ...
 
 In this mode `LHELPER_LUA_DIR` loads the Lua modules from disk instead of
 using the embedded copies, so Lua edits take effect without rebuilding.
-The repository directory itself is used as prefix (the working data goes
-in `./var/lhelper`). Without the override, Lua edits require `sh build.sh`.
+Working data, including the recipe checkout, goes in `./var/lhelper`. Run
+`./build/lhelper update recipes` once before building packages. Without the
+override, Lua edits require `sh build.sh`. Set `LH_RECIPES_DIR` to another
+checkout of `franko/lhelper-recipes` when developing recipes locally.
 
 ## Using an environment
 
@@ -231,15 +233,17 @@ is reused, and the result is never uploaded to the remote repository.
 - `-s` / `--shell` — after a successful build, start a shell with the
   environment activated.
 - `-r <dir>` / `--recipes-dir <dir>` — look the recipes up in `<dir>` before
-  the standard one, for the tested recipe and its dependencies. The version
-  of a recipe is taken from the directory's `index` file, or detected from
-  the recipe file names (`<name>_<version>.lua`) when it is not indexed.
+  the default remote checkout, for the tested recipe and its dependencies.
+  The version of a recipe is taken from the directory's `index` file, or
+  detected from the recipe file names (`<name>_<version>.lua`) when not indexed.
 
 ## Updating recipes
 
 `lhelper update recipes` fetches the latest `franko/lhelper-recipes` checkout
-directly into the current recipes directory with a shallow clone. On later
+directly into the runtime checkout with a shallow clone. On later
 updates it runs `git pull --ff-only` in that checkout; its `.git` directory is
-kept. The first update replaces the existing recipes directory, including any
-local-only recipe files there. The command requires Git and network access to
-`github.com`; it refuses to replace recipes inside an lhelper source checkout.
+kept. Installed copies clone recipes during installation; source-tree runs use
+`var/lhelper/recipes` and need one initial update. The first clone replaces any
+existing non-Git recipe directory. The command requires Git and network access
+to `github.com`. Set `LH_RECIPES_DIR` to another checkout of
+`franko/lhelper-recipes` when developing recipes locally.

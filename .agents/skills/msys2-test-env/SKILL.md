@@ -174,8 +174,9 @@ tools/lhtest -q sh ". .lhelper/<env>/bin/activate && pkg-config --cflags freetyp
 ```
 
 To check the *in-process* environment (the one used to build dependent
-packages, which is the case that matters), put a throwaway recipe in a copy of
-`recipes/` and run it through `lhtest -t <tree>`:
+packages, which is the case that matters), put a throwaway recipe in a local
+checkout of `franko/lhelper-recipes`, set `LH_RECIPES_DIR` to that checkout,
+and run it through `lhtest`:
 
 ```lua
 dependency("freetype2")

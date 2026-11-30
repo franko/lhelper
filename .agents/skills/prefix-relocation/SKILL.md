@@ -116,8 +116,8 @@ build yourself with `run()` (see the plain-Makefile section of the
    `getenv("INSTALL_PREFIX") or ""` and skip the move when empty.
 3. **Normalize**: move `<staging>/<prefix-rel>/*` up into `<staging>/`. The
    private copy of `normalize_destdir_install` (`recipe.lua:76`) does this for
-   the supported build systems; `recipes/zlib_1.3.1.lua` and
-   `recipes/openblas_0.3.34.lua` repeat it inline.
+   the supported build systems; the `zlib_1.3.1.lua` and `openblas_0.3.34.lua`
+   recipes in `franko/lhelper-recipes` repeat it inline.
 
 Note the `msys` argument of `normalize_destdir_install`: cmake and meson pass
 `true` because a *native* tool expands `/usr` to `C:/msys64/usr` on its own,

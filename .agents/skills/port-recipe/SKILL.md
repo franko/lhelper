@@ -3,44 +3,47 @@ name: port-recipe
 description: Use when porting an lhelper package recipe from the old bash format to the Lua format, or when writing a new lhelper recipe. Covers the bash→Lua translation rules, the recipe API, the index/version convention, and how to test a ported recipe.
 ---
 
-# Port an lhelper recipe from bash to Lua
+# Write or port an lhelper recipe
 
-lhelper was a bash project; the build logic is now Lua. The original bash
-recipes live in `~/dev/lhelper-recipes/` (one file per `<package>_<version>`
-or `<package>_<version>+<n>`), and the new Lua recipes live in `recipes/` in
-this repo. Porting the remaining recipes is the project's pending work (see
-PORTING-NOTES.md). Use this skill when asked to port a recipe or to write a
-new one.
+lhelper's build logic is Lua, and recipe data is maintained only in the
+separate `franko/lhelper-recipes` repository. The usual working checkout is
+`~/dev/lhelper-recipes/`; edit recipes and the index there, not in this repo.
+Use this skill when asked to port a recipe or write a new one.
 
 ## Where to look
 
-- **Bash originals**: `~/dev/lhelper-recipes/<package>_<version>[+n]` — plain
-  bash scripts. This is the source of truth for what the recipe must do.
+- **Recipe checkout**: `~/dev/lhelper-recipes/`, cloned from
+  `https://github.com/franko/lhelper-recipes`. It contains the Lua recipes,
+  legacy Bash recipes where they have not yet been ported, and the index.
+- **Legacy Bash originals**: files without a `.lua` suffix in that checkout;
+  use them as the source of truth when porting one.
 - **Model Lua recipes** (read these first):
-  - `recipes/fmt_10.0.0.lua` — minimal CMake recipe.
-  - `recipes/freetype2_26.2.20.lua` — `configure` recipe with option
-    pre-processing and a version lookup table.
-  - `recipes/sdl2_2.28.5+2.lua` — the richest example: per-platform/per-option
-    logic, `dependency`/`provides`, patches, pkg-config file install.
-  - `recipes/zlib_1.3.1.lua`, `recipes/openblas_0.3.34.lua` — packages with no
-    supported build system, driven with `run()` (see "Recipes without a
-    supported build system" below).
+  - `~/dev/lhelper-recipes/fmt_10.0.0.lua` — minimal CMake recipe.
+  - `~/dev/lhelper-recipes/freetype2_26.2.20.lua` — `configure` recipe with
+    option pre-processing and a version lookup table.
+  - `~/dev/lhelper-recipes/sdl2_2.28.5+2.lua` — the richest example:
+    per-platform/per-option logic, `dependency`/`provides`, patches, and
+    pkg-config file install.
+  - `~/dev/lhelper-recipes/zlib_1.3.1.lua` and
+    `~/dev/lhelper-recipes/openblas_0.3.34.lua` — packages with no supported
+    build system, driven with `run()` (see "Recipes without a supported build
+    system" below).
 - **The API**: `lua/recipe.lua` — `make_recipe_env` defines every function and
   variable the recipe has in scope (`enter_archive`, `build_and_install`,
   `check_commands`, `dependency`, `provides`, `file_replace`, ...).
-- **Recipe index**: `recipes/index` — one `<package> <version>` line per
-  package; see the version convention below.
+- **Recipe index**: `~/dev/lhelper-recipes/index` — one
+  `<package> <version>` line per package; see the version convention below.
 - **Conventions**: `AGENTS.md` (no sed/awk, no shell for commands, keep it
   small, match the Lua style).
 
 ## The index and version convention (easy to get wrong)
 
-The `recipes/index` line lists the **upstream** version, e.g. `pcre2 10.39`,
-and the recipe file is named `<package>_<version>.lua`:
+The recipe checkout's `index` line lists the **upstream** version, e.g.
+`pcre2 10.39`, and the recipe file is named `<package>_<version>.lua`:
 
 ```
-recipes/index              -> "pcre2 10.39"
-recipes/pcre2_10.39.lua    <- matches the index line
+lhelper-recipes/index              -> "pcre2 10.39"
+lhelper-recipes/pcre2_10.39.lua    <- matches the index line
 ```
 
 `installer.latest_package_version` returns the upstream version from the
@@ -67,7 +70,8 @@ revision of a recipe where the upstream package version stays the same — used
 later to ship a tweaked recipe for an already-published package. Since the
 Lua recipes are created ex-novo when porting from bash, **do not carry over
 the `+N`** from the old bash filenames: name the ported recipe
-`<package>_<version>.lua` and put `<version>` (no suffix) in `recipes/index`.
+`<package>_<version>.lua` and put `<version>` (no suffix) in the checkout's
+`index`.
 Add a `+N` only later, if you revise an already-ported recipe.
 
 ## bash → Lua translation rules
@@ -256,8 +260,9 @@ Two things to get right in this kind of recipe:
 
 ## Recipe file header
 
-Match the existing Lua recipes: a short comment when the bash recipe had a
-worthwhile comment (e.g. "the configure script requires cmp and diff"), then
+Match the existing Lua recipes in `lhelper-recipes`: a short comment when the
+bash recipe had a worthwhile comment (e.g. "the configure script requires cmp
+and diff"), then
 `check_commands`, then the option construction, then `enter_archive` /
 `enter_git_repository`, then `build_and_install`. No shebang, no
 `#!/bin/bash`. Keep it small — a plain port is usually 20-40 lines.
@@ -274,6 +279,9 @@ user explicitly asks.
 out of the repo — prefer it to hand-rolled environment variables:
 
 ```sh
+# Use the working clone of the remote recipe repository while testing edits.
+export LH_RECIPES_DIR="$HOME/dev/lhelper-recipes"
+
 # rebuild the binary and start from a clean sandbox
 tools/lhtest -f -b list recipes            # confirms the index lookup
 
@@ -287,7 +295,7 @@ packages = { "package-name", }
 EOF'
 tools/lhtest -q build test.lhelper
 
-# iterate on the recipe: lua/ and recipes/ are symlinked, so edits are live.
+# iterate on the recipe using your working recipe checkout.
 # "install" needs an activated environment, so source the activate script.
 tools/lhtest -q sh 'bash -c "source .lhelper/test/bin/activate && lhelper install --rebuild package-name"'
 ```
@@ -350,10 +358,10 @@ Either remove/deprioritize `ld64.lld` on `PATH` or pass
 `ldflags = "-fuse-ld=/usr/bin/ld"` in the `.lhelper` spec. Don't try to
 "fix" it inside the recipe.
 
-## Updating the index
+## Updating the remote recipe index
 
-After writing `recipes/<package>_<version>.lua`, add or update the line
-in `recipes/index`:
+After writing `~/dev/lhelper-recipes/<package>_<version>.lua`, add or update
+the line in `~/dev/lhelper-recipes/index`:
 
 ```
 <package> <version>                # the upstream version, no +N suffix
@@ -367,11 +375,11 @@ Verify with `list recipes` — the new package must appear (basename without
 - [ ] Read the bash original in `~/dev/lhelper-recipes/`.
 - [ ] Read the closest model recipe (`fmt`, `freetype2`, `sdl2`, or `zlib` /
       `openblas` when there is no supported build system).
-- [ ] Write `recipes/<package>_<version>.lua` translating the bash per
-      the rules above; expand brace expansions explicitly. Do **not** carry
+- [ ] Write `~/dev/lhelper-recipes/<package>_<version>.lua` translating the
+      bash recipe per the rules above; expand brace expansions explicitly. Do **not** carry
       over a `+N` suffix from the old bash filename.
 - [ ] Drop the `=` from any `provides` carried over from bash.
-- [ ] Add `<package> <version>` to `recipes/index`.
+- [ ] Add `<package> <version>` to `~/dev/lhelper-recipes/index`.
 - [ ] Rebuild, create a throwaway spec, and run an end-to-end build in the
       sandbox (follow "Testing a ported recipe" above).
 - [ ] Inspect the configure/cmake/meson/make command in the build log; confirm
@@ -381,5 +389,5 @@ Verify with `list recipes` — the new package must appear (basename without
       and compile and run a probe against the library.
 - [ ] Exercise the recipe's own options too (each `-flag` branch), not just the
       default build.
-- [ ] Clean up (`tools/lhtest reset`); leave only the two repo changes (the
-      recipe file and the index line).
+- [ ] Clean up (`tools/lhtest reset`); leave only the recipe and index changes
+      in the `lhelper-recipes` checkout.

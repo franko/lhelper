@@ -46,8 +46,10 @@ interpreter and runs the lhelper logic, which lives entirely in Lua modules.
   - `pathreplace.lua` — install-prefix relocation in built files.
   - `md5.lua` — pure-Lua MD5 (replaces the external `md5sum`).
   - `util.lua` — filesystem/process/string helpers, built on `lhsys`.
-- `recipes/` — the Lua recipes plus an `index` file listing the latest version of
-  each package. Recipe files are named `<name>_<version>.lua`.
+- Recipe data is maintained only in the remote
+  [`franko/lhelper-recipes`](https://github.com/franko/lhelper-recipes)
+  repository. Installations clone it to `share/lhelper/recipes`; source-tree
+  development uses `var/lhelper/recipes`.
 - `patch/` — `.patch` files applied by some recipes.
 - `lhelper-bash-init` — the init file for the environment subshell.
 
@@ -61,10 +63,13 @@ required.
 sh build.sh
 
 # Run from the source tree WITHOUT installing (dev mode).
-# Working data goes in ./var/lhelper and the repo dir is used as prefix.
+# Working data, including the recipe checkout, goes in ./var/lhelper.
 LHELPER_LUA_DIR="$PWD/lua" ./build/lhelper <command> ...
 
-# Full install (builds, then copies runtime files to <prefix>)
+# Fetch recipes before building packages in dev mode.
+LHELPER_LUA_DIR="$PWD/lua" ./build/lhelper update recipes
+
+# Full install (builds, installs runtime files, and clones recipes)
 sh install.sh <prefix>
 ```
 
@@ -72,20 +77,24 @@ There is **no test suite** and **no CI** — verify changes by running the binar
 mode. The build compiles a small source-embedding generator, then the executable,
 and takes a few seconds. Installed copies do not need a separate `lua/` directory.
 
+For local recipe development, set `LH_RECIPES_DIR` to a working clone of
+`franko/lhelper-recipes`.
+
 ### Sandboxed testing: `tools/lhtest`
 
 Dev mode as written above writes `var/lhelper` into the repo and reads the real
 `~/.config/lhelper/config`. `tools/lhtest` runs the same binary with `HOME` faked and
-`LHELPER_LUA_DIR` pointed at a sandbox tree that symlinks `lua/`, `recipes/` and
-`patch/` — so edits take effect immediately, the repo stays clean, and no upload key
-is ever in scope. The sandbox persists between invocations; `--fresh` resets it.
+`LHELPER_LUA_DIR` pointed at a sandbox tree that symlinks `lua/` and `patch/` and
+clones the remote recipe repository into the sandbox's `var/lhelper/recipes`.
+The repo stays clean, and no upload key is ever in scope. The sandbox persists
+between invocations; `--fresh` resets it.
 
 ```sh
 tools/lhtest init test --packages freetype2     # write the spec file
 tools/lhtest build test                         # build the environment
 tools/lhtest -f -b build test.lhelper           # rebuild + fresh sandbox
 tools/lhtest sh 'cat test.lhelper'              # inspect results in the sandbox
-tools/lhtest -t <other-checkout> list recipes   # run against another tree
+tools/lhtest -t <other-checkout> list recipes   # use another lhelper source tree
 tools/lhtest -i build demo                      # test the installed layout
 tools/lhtest env | path | reset                 # env lines / location / wipe
 ```
@@ -127,8 +136,9 @@ Also: `install` (`--local`, `--rebuild`), `remove`,
   Key functions: `check_commands`, `dependency`/`provides`, `enter_archive`,
   `enter_git_repository`, `inside_*_apply_patch`, `build_and_install`,
   `install_pkgconfig_file`, `file_replace`, `run`, `pkg_config`, `getenv`/`setenv`.
-  Use `recipes/sdl2_2.28.5+2.lua` as the model for complex per-platform/per-option
-  logic; `recipes/fmt_10.0.0.lua` for a minimal one.
+  Use `~/dev/lhelper-recipes/sdl2_2.28.5+2.lua` as the model for complex
+  per-platform/per-option logic; `~/dev/lhelper-recipes/fmt_10.0.0.lua` for a
+  minimal one.
 
 ## Conventions and constraints
 
@@ -156,8 +166,8 @@ Windows `spawn`, and the temp dir. See "Known gaps" in PORTING-NOTES.md.
 
 ## Pending work
 
-- Port the rest of the recipe collection (only a handful exist in the new Lua format;
-  the full set is in bash form in `external/lhelper-recipes`).
+- Maintain and extend the Lua recipe collection in the remote
+  `franko/lhelper-recipes` repository.
 - Test on Linux and MSYS2.
 
 ## ⚠️ Important: do not upload packages during testing

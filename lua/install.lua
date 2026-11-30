@@ -52,7 +52,7 @@ end
 -- recipes lookup
 
 function installer.recipes_dir()
-    return getenv("LHELPER_DIR") .. "/recipes"
+    return getenv("LHELPER_RECIPE_REPOSITORY_DIR")
 end
 
 -- The recipe directories to look up packages, in order of preference: the

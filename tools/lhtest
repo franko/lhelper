@@ -9,8 +9,9 @@
 #                     never read and no build can upload anything (see AGENTS.md).
 #   LHELPER_LUA_DIR   pointed at <sandbox>/tree/lua, so LHELPER_WORKING_DIR
 #                     becomes <sandbox>/tree/var/lhelper instead of <repo>/var.
-#                     lua/, recipes/ and patch/ are symlinked from the source
-#                     tree, so edits to them take effect with no copy step.
+#                     lua/ and patch/ are symlinked from the source tree;
+#                     recipes are cloned from franko/lhelper-recipes into the
+#                     sandbox's working directory.
 #
 # The sandbox persists between invocations (shell state does not), so a sequence
 # of runs shares one environment. Use --fresh to start clean.
@@ -35,7 +36,7 @@ Subcommands:
 Options:
   -f, --fresh          wipe the sandbox before running
   -p, --project NAME   project subdirectory used as cwd (default: p1)
-  -t, --tree DIR       source tree providing lua/recipes/patch (default: repo root)
+  -t, --tree DIR       source tree providing lua/patch (default: repo root)
   -e, --exe PATH       lhelper binary to run (default: <repo>/build/lhelper)
   -s, --sandbox DIR    sandbox location (default: $LHTEST_DIR or $TMPDIR/lhtest)
   -b, --build          run `sh build.sh` in the repo first
@@ -57,6 +58,7 @@ EOF
 }
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+recipes_repo=https://github.com/franko/lhelper-recipes.git
 
 fresh=0
 build=0
@@ -128,7 +130,7 @@ link_dir() {
 
 # sandbox layout: home/ (fake HOME), tree/ (symlinked source + var/), proj/<name>/
 mkdir -p "$sandbox/home" "$sandbox/tree" "$sandbox/proj/$project"
-for d in lua recipes patch; do
+for d in lua patch; do
     [ -d "$tree/$d" ] && link_dir "$tree/$d" "$sandbox/tree/$d"
 done
 # Copy the small runtime files lhelper resolves from <lhelper_dir>, the parent
@@ -152,6 +154,25 @@ fi
 if [ ! -x "$exe" ]; then
     echo "lhtest: $exe not found or not executable (run with --build?)" >&2
     exit 1
+fi
+
+needs_recipes=0
+case $1 in
+    build|activate|create|install|test|sh|env) needs_recipes=1 ;;
+    list) [ "$2" = recipes ] && needs_recipes=1 ;;
+esac
+if [ "$installed" != 1 ] && [ "$needs_recipes" = 1 ] &&
+        [ -z "${LH_RECIPES_DIR:-}" ]; then
+    recipe_dir="$sandbox/tree/var/lhelper/recipes"
+    if [ ! -e "$recipe_dir/.git" ]; then
+        rm -rf "$recipe_dir"
+        mkdir -p "$sandbox/tree/var/lhelper"
+        if ! git clone --depth 1 "$recipes_repo" "$recipe_dir"; then
+            rm -rf "$recipe_dir"
+            echo "lhtest: cannot fetch the recipe repository" >&2
+            exit 1
+        fi
+    fi
 fi
 
 if [ "$1" = env ]; then

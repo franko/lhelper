@@ -69,13 +69,15 @@ Each entry is a string with the format:
 "<name> [options] [version]"
 ```
 
-- **name**: the package name matching a recipe in `recipes/` or the index.
+- **name**: the package name matching a recipe in the `franko/lhelper-recipes`
+  checkout or its index.
 - **options**: space-separated words starting with `-`, e.g. `-threads -opengl`.
   Options are sorted alphabetically by the resolver; order in the spec string
   doesn't matter.
 - **version**: an optional version string (first non-option, non-`-prefix=`
   word). When given, lhelper resolves that exact version instead of the latest
-  from `recipes/index`. Use this to pin a specific upstream release.
+  from the recipe checkout's `index`. Use this to pin a specific upstream
+  release.
 
 Examples:
 

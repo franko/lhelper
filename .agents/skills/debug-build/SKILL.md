@@ -129,9 +129,9 @@ The sandbox persists between invocations, so a failed build stays inspectable
 until the next `--fresh`.
 
 To iterate on one package without redoing the environment, `create` once and
-then run `install --rebuild <pkg>` in an activated shell repeatedly: `lua/` and
-`recipes/` are symlinked into the sandbox, so recipe edits take effect with no
-copy step.
+then run `install --rebuild <pkg>` in an activated shell repeatedly. The
+sandbox uses a checkout of `franko/lhelper-recipes`; set `LH_RECIPES_DIR` to a
+local checkout of that repository when testing unpushed recipe edits.
 
 ## Machine-specific traps
 
