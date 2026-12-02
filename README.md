@@ -26,7 +26,7 @@ compiler flags.
   - `md5.lua` — pure Lua MD5 (replaces the md5sum dependency)
   - `util.lua` — filesystem/process/string helpers
 - `tools/embed-lua.c` — build-time generator for the embedded Lua sources.
-- `franko/lhelper-recipes` — the remote source of all recipes and the version
+- `franko/lhelper-recipes` — the standard recipe catalog and its version
   index. It is cloned into lhelper's runtime data directory at installation.
 - `lhelper-bash-init` — the init file of the `activate` subshell.
 - `lhelper-shell-init.sh` — the shell function printed by `shell-init`,
@@ -247,3 +247,43 @@ kept. Installed copies clone recipes during installation; source-tree runs use
 existing non-Git recipe directory. The command requires Git and network access
 to `github.com`. Set `LH_RECIPES_DIR` to another checkout of
 `franko/lhelper-recipes` when developing recipes locally.
+
+### Private recipe catalogs
+
+To add recipes alongside the standard catalog, create
+`~/.config/lhelper/recipe-sources`:
+
+```text
+# TYPE  NAME     LOCATION
+git     company  ssh://git@git.example.internal/build/lhelper-recipes.git
+dir     lab      /mnt/shared/lhelper recipes
+```
+
+Each catalog uses the standard layout: `<package>_<version>.lua` files and an
+optional `index` listing default versions. Use unique catalog names. Blank
+lines and lines starting with `#` are ignored. Directory locations are
+absolute paths (or start with `~/`); the location can contain spaces.
+
+Run `lhelper update recipes` to clone or fast-forward Git catalogs using your
+normal Git credentials. Directory catalogs are read in place. Use
+`lhelper list recipes` to see the recipes and their private catalog names.
+Package and dependency lookup checks explicit local overrides first, then the
+standard catalog, then private catalogs in configuration order. An unversioned
+request uses the first catalog that has a recipe for its default version;
+an explicit version can match a recipe in a later catalog.
+
+The recipe itself controls where the code comes from, for example:
+
+```lua
+enter_git_repository("ssh://git@git.example.internal/libs/telemetry.git", "v" .. version)
+-- Or build a release archive on a local disk or mounted share:
+enter_archive("file:///mnt/releases/telemetry-" .. version .. ".tar.gz")
+```
+
+On MSYS2, native Windows curl uses a drive-letter file URL such as
+`file:///C:/releases/telemetry-1.0.tar.gz`. Use immutable Git tags and versioned
+archives: lhelper caches the sources it fetches. Old source cache entries will
+be fetched once under the new URL-based cache names when needed.
+
+Packages built from private recipes, and packages that declare dependencies on
+them (directly or transitively), use only the local binary package cache.

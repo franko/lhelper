@@ -15,6 +15,7 @@
 local util = require "util"
 local lhsys = require "lhsys"
 local pkg = require "pkg"
+local md5 = require "md5"
 
 local recipe = {}
 
@@ -28,27 +29,12 @@ local function getenv_or(name, default)
     return (value and value ~= "") and value or default
 end
 
--- get a suitable archive filename from a download URL
-function recipe.archive_filename_of_url(url)
-    -- Remove protocol (http://, https://, etc)
-    local clean_url = url:gsub("^.-://", "")
-    -- Split the URL at the last "/"
-    local base_url, file_name = clean_url:match("^(.*)/([^/]*)$")
-    if not base_url then
-        base_url, file_name = "", clean_url
-    end
-    -- Replace special characters; in the base url '.' also gets replaced
-    base_url = base_url:gsub("[^%w]", "_")
-    file_name = file_name:gsub("[^%w.]", "_")
-    local filename = base_url .. "_" .. file_name
-    -- Remove uninformative parts from the url-now-a-filename
-    filename = filename:gsub("www_", "")
-    filename = filename:gsub("downloads_", "")
-    filename = filename:gsub("download_", "")
-    filename = filename:gsub("_archive_refs_tags_", "_")
-    filename = filename:gsub("_releases_", "_")
-    filename = filename:gsub("_release_", "_")
-    return filename
+-- Keep the archive format in the cache filename for the extractor, while
+-- distinguishing origins even when the archive names themselves match.
+local function archive_filename_of_url(url)
+    local name = util.basename(url:match("^[^?#]+") or url)
+    local suffix = name:match("(%.tar%.[%w.]+)$") or name:match("(%.[%w]+)$") or ""
+    return md5.sumhexa(url) .. suffix
 end
 
 -- Translate /usr to C:/msys64/usr, for example, but only on windows.
@@ -435,7 +421,7 @@ function recipe.make_recipe_env(ctx)
         end
         opts = opts or {}
         local archives_dir = os.getenv("LHELPER_WORKING_DIR") .. "/archives"
-        local filename = recipe.archive_filename_of_url(url)
+        local filename = archive_filename_of_url(url)
         local dest = archives_dir .. "/" .. filename
         if not util.is_file(dest) then
             local cmd = {"curl"}
@@ -465,10 +451,9 @@ function recipe.make_recipe_env(ctx)
             return
         end
         local archives_dir = os.getenv("LHELPER_WORKING_DIR") .. "/archives"
-        local repo_name_short = util.basename(repo_url):gsub("%.git$", "")
-        local checkout_name = repo_name_short .. "-" .. repo_tag
-        local archive_filename = checkout_name .. ".tar.gz"
-        -- FIXME: possible collisions in the filename, take the url into account
+        local repo_name_short = util.basename(repo_url):gsub("^.*:", ""):gsub("%.git$", "")
+        local checkout_name = repo_name_short .. "-" .. repo_tag:gsub("/", "_")
+        local archive_filename = md5.sumhexa(repo_url .. "\0" .. repo_tag) .. ".tar.gz"
         if not util.is_file(archives_dir .. "/" .. archive_filename) then
             local temp_dir = archives_dir .. "/.tmp"
             util.rm_rf(temp_dir)
@@ -482,7 +467,7 @@ function recipe.make_recipe_env(ctx)
                 local cloned = false
                 for _ = 1, 3 do
                     local code = log_run({"git", "clone", "--depth", "1", "--branch",
-                        repo_tag, repo_url, checkout_name},
+                        repo_tag, "--", repo_url, checkout_name},
                         { cwd = temp_dir, no_fail = true })
                     if code == 0 then
                         cloned = true
@@ -666,13 +651,15 @@ function recipe.make_recipe_env(ctx)
     return R
 end
 
--- Run a recipe file. ctx as in make_recipe_env.
+-- Run a recipe file, or the copy saved when the install plan was made.
+-- ctx as in make_recipe_env.
 -- Returns the recipe's declarations {dependencies = {...}, provides = {...}}
 -- (filled by the "dependencies" phase) or nil, error code, error message.
-function recipe.run_recipe(recipe_filename, ctx)
-    local content, read_err = util.read_file(recipe_filename)
+function recipe.run_recipe(recipe_filename, ctx, content)
     if not content then
-        return nil, 1, read_err
+        local read_err
+        content, read_err = util.read_file(recipe_filename)
+        if not content then return nil, 1, read_err end
     end
     ctx.deps = { dependencies = {}, provides = {} }
     local renv = recipe.make_recipe_env(ctx)

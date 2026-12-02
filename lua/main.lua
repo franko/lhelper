@@ -6,6 +6,7 @@ local cpu = require "cpu"
 local env = require "env"
 local pkg = require "pkg"
 local installer = require "install"
+local catalog = require "catalog"
 
 local command_name = util.basename(arg[0] or "lhelper")
 
@@ -157,12 +158,14 @@ local function print_installed_packages()
         for _, line in ipairs(lines) do
             local line_p, digest = line:match("^(.*) (%S+)$")
             if line_p then
+                local hash, private = digest:gsub("^private%-", "")
+                local label = hash:sub(1, 8) .. (private > 0 and ", private" or "")
                 local pprov, pimpl = line_p:match("^(.-) : (.*)$")
                 if pprov then
                     print(string.format("* %s [provided by %s (%s)]",
-                        pprov, pimpl, digest:sub(1, 8)))
+                        pprov, pimpl, label))
                 else
-                    print(string.format("* %s (%s)", line_p, digest:sub(1, 8)))
+                    print(string.format("* %s (%s)", line_p, label))
                 end
             end
         end
@@ -656,7 +659,13 @@ local function update_command(args)
         os.exit(1)
     end
 
-    local recipes_dir = installer.recipes_dir()
+    local private_sources = catalog.private_sources()
+    local recipes_dir = catalog.standard_dir()
+    local override = catalog.private_source_at(recipes_dir, private_sources)
+    if override then
+        error("the standard recipe directory points to private catalog '" .. override.name ..
+            "'; unset LH_RECIPES_DIR before updating recipes", 0)
+    end
     print("Updating recipes")
 
     local code
@@ -683,6 +692,9 @@ local function update_command(args)
     if code ~= 0 then
         error("error: updating recipes failed (git exited with status " ..
             code .. ")", 0)
+    end
+    for _, source in ipairs(private_sources) do
+        catalog.update(source)
     end
     print("Recipes updated.")
 end
@@ -713,9 +725,12 @@ end
 
 local function list_command(args)
     if args[2] == "recipes" then
-        for _, name in ipairs(util.listdir(installer.recipes_dir())) do
-            if util.ends_with(name, ".lua") then
-                print((name:gsub("%.lua$", "")))
+        for _, source in ipairs(catalog.available_sources()) do
+            local label = source.kind and " (" .. source.name .. ")" or ""
+            for _, name in ipairs(util.listdir(source.dir)) do
+                if util.ends_with(name, ".lua") then
+                    print((name:gsub("%.lua$", "")) .. label)
+                end
             end
         end
     elseif args[2] == "packages" then

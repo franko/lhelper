@@ -184,24 +184,26 @@ function pkg.registry_lines(env_prefix)
     return util.read_lines(packages_filename(env_prefix))
 end
 
--- Register an installed package line together with the virtual packages
--- it provides (a list of package specs). The provide lines left by a
--- previous install of the same package are dropped so a reinstall does
--- not accumulate duplicate or stale "<virtual> : <package-line>" entries.
-function pkg.register_package(env_prefix, package_line, provides)
-    local filename = packages_filename(env_prefix)
+-- Apply the same registry update to planned and installed packages. A new
+-- version or origin of the provider replaces its old virtual entries.
+function pkg.register_lines(lines, package_line, provides)
     local package_name = package_line:match("^%S+")
-    local lines = {}
-    for _, line in ipairs(util.read_lines(filename)) do
-        local pimpl = line:match("^.- : (.*)$")
-        if not (pimpl and pimpl:match("^%S+") == package_name) then
-            lines[#lines + 1] = line
+    for i = #lines, 1, -1 do
+        local provider = lines[i]:match("^.- : (%S+)")
+        if provider == package_name then
+            table.remove(lines, i)
         end
     end
     pkg.lines_add(lines, package_line)
     for _, provide_spec in ipairs(provides or {}) do
         lines[#lines + 1] = provide_spec .. " : " .. package_line
     end
+end
+
+function pkg.register_package(env_prefix, package_line, provides)
+    local filename = packages_filename(env_prefix)
+    local lines = util.read_lines(filename)
+    pkg.register_lines(lines, package_line, provides)
     util.write_lines(filename, lines)
 end
 

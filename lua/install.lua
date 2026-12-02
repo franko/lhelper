@@ -27,6 +27,7 @@ local env = require "env"
 local recipe = require "recipe"
 local md5 = require "md5"
 local pathreplace = require "pathreplace"
+local catalog = require "catalog"
 
 local installer = {}
 
@@ -51,19 +52,19 @@ end
 -------------------------------------------------------------------------------
 -- recipes lookup
 
-function installer.recipes_dir()
-    return getenv("LHELPER_RECIPE_REPOSITORY_DIR")
-end
-
 -- The recipe directories to look up packages, in order of preference: the
 -- custom recipes directory of the install flags when given, then "." for
--- the local recipes of the --local option, then the standard one.
-local function recipe_dirs(flags)
-    local dirs = {}
-    if flags.recipe_dir then dirs[#dirs + 1] = flags.recipe_dir end
-    if flags.local_recipe then dirs[#dirs + 1] = "." end
-    dirs[#dirs + 1] = installer.recipes_dir()
-    return dirs
+-- the local recipes of the --local option, then the configured catalogs.
+local function recipe_sources(flags, sources)
+    local ordered = {}
+    if flags.recipe_dir then
+        ordered[#ordered + 1] = catalog.private_source_at(flags.recipe_dir, sources) or
+            { dir = flags.recipe_dir }
+    end
+    if flags.local_recipe then
+        ordered[#ordered + 1] = catalog.private_source_at(".", sources) or { dir = "." }
+    end
+    return util.append_all(ordered, sources)
 end
 
 -- Compare two versions a > b, with the components separated by dots
@@ -103,20 +104,10 @@ local function dir_latest_package_version(recipe_dir, package)
     return best
 end
 
--- The latest version of a package, looking the given recipe directories up
--- in order (defaults to the standard one).
-function installer.latest_package_version(package, dirs)
-    for _, recipe_dir in ipairs(dirs or { installer.recipes_dir() }) do
-        local version = dir_latest_package_version(recipe_dir, package)
-        if version then return version end
-    end
-    return nil
-end
-
 -- Find the recipe file for a package and version in a directory. Matches
 -- "<package>_<version>.lua" or "<package>_<version>+<n>.lua"; the latest
 -- one wins. Returns the file name without directory.
-function installer.find_recipe_filename(recipe_dir, package, version)
+local function find_recipe_filename(recipe_dir, package, version)
     local recipe_filename
     local exact = package .. "_" .. version .. ".lua"
     local plus_prefix = package .. "_" .. version .. "+"
@@ -127,6 +118,19 @@ function installer.find_recipe_filename(recipe_dir, package, version)
         end
     end
     return recipe_filename
+end
+
+-- A catalog's index selects its default, but an index entry alone is not a
+-- recipe. Keep looking when a catalog has no file for the selected version.
+local function find_recipe(sources, package, version)
+    for _, source in ipairs(sources) do
+        local selected = version or dir_latest_package_version(source.dir, package)
+        if selected then
+            local filename = find_recipe_filename(source.dir, package, selected)
+            if filename then return source, filename, selected end
+        end
+    end
+    return nil
 end
 
 -------------------------------------------------------------------------------
@@ -347,7 +351,7 @@ end
 -- satisfied, "missing" when no package provides it or, when a package with
 -- that name does not satisfy the spec, "mismatch" with the
 -- pkg.test_package_spec code and the registry entry found.
-local function dependency_status(dependency, registry_lines, prefer_system, flags)
+local function dependency_status(dependency, registry_lines, prefer_system, sources)
     local dep_name = dependency:match("^%S+")
     local found = pkg.query_lines(registry_lines, dep_name)
     if found then
@@ -357,7 +361,7 @@ local function dependency_status(dependency, registry_lines, prefer_system, flag
         return "ok"
     end
     if prefer_system(dep_name) or
-        not installer.latest_package_version(dep_name, recipe_dirs(flags)) then
+        not find_recipe(sources, dep_name) then
         local sys_version = pkg.system_library_version(dep_name)
         if sys_version then
             local entry = dep_name .. " " .. sys_version
@@ -378,13 +382,15 @@ end
 -- libraries, with the actual version used.
 local function compute_package_list(dependencies, registry_lines)
     local usage = {}
+    local uses_private = false
     for _, dependency in ipairs(dependencies) do
         local name = dependency:match("^%S+"):gsub("^%?", "")
-        if pkg.query_lines(registry_lines, name) then
-            local entry = pkg.query_lines(registry_lines, name, true)
+        local entry = pkg.query_lines(registry_lines, name, true)
+        if entry then
             if not util.contains(usage, entry) then
                 usage[#usage + 1] = entry
             end
+            if entry:match(" private%-%x+$") then uses_private = true end
         else
             local sys_version = pkg.system_library_version(name)
             if sys_version then
@@ -394,7 +400,7 @@ local function compute_package_list(dependencies, registry_lines)
             end
         end
     end
-    return usage
+    return usage, uses_private
 end
 
 -------------------------------------------------------------------------------
@@ -406,7 +412,7 @@ local function machine_type()
     return machine .. "-" .. system:lower()
 end
 
-local function digest_content(config, usage_lines)
+local function digest_content(config, plan)
     local lines = {
         'CC="' .. (config.CC_BARE or "") .. '"',
         'CXX="' .. (config.CXX_BARE or "") .. '"',
@@ -424,15 +430,21 @@ local function digest_content(config, usage_lines)
     if config.LHELPER_RECIPES_DIR then
         lines[#lines + 1] = 'RECIPES_DIR="' .. config.LHELPER_RECIPES_DIR .. '"'
     end
+    if plan.private_recipe then
+        lines[#lines + 1] = "PRIVATE_RECIPE=" .. plan.private_recipe
+    end
     lines[#lines + 1] = '# dependencies'
-    util.append_all(lines, usage_lines)
+    util.append_all(lines, plan.usage_lines)
     return table.concat(lines, "\n") .. "\n"
 end
 
 -- Compute the digest identifying the build environment of a package.
-local function build_env_digest(config, usage_lines)
-    local content = digest_content(config, usage_lines)
+local function build_env_digest(config, plan)
+    local content = digest_content(config, plan)
     local digest = md5.sumhexa(content)
+    -- Keep provenance with the registry entry (including virtual providers)
+    -- so later installs can recognize private dependencies without the catalog.
+    if plan.private then digest = "private-" .. digest end
     local digest_filename = getenv("LHELPER_WORKING_DIR") .. "/digests/" .. digest
     if not util.is_file(digest_filename) then
         util.write_file(digest_filename, content)
@@ -471,42 +483,32 @@ local function parse_install_args(args)
 end
 
 -- Find the recipe for a package spec and resolve the version when not
--- given. Fills spec.version and returns recipe_dir, recipe_filename,
+-- given. Fills spec.version and returns the recipe source, recipe_filename,
 -- recipe_version. When the package is installed to satisfy a dependency
 -- required_by names the package requiring it, for the error messages.
-local function resolve_recipe(flags, spec, required_by)
+local function resolve_recipe(flags, sources, spec, required_by)
     local context = required_by and
         string.format(" (required by \"%s\")", required_by) or ""
     if flags.local_recipe and not spec.version then
         print("error: version is required for local recipes")
         os.exit(1)
     end
-    local dirs = recipe_dirs(flags)
-    if not spec.version then
-        spec.version = installer.latest_package_version(spec.package, dirs)
-        if not spec.version then
+    local selected, recipe_filename, version = find_recipe(recipe_sources(flags, sources),
+        spec.package, spec.version)
+    if not selected then
+        if spec.version then
+            print(string.format("error: no recipe found for \"%s\" version %s%s.",
+                spec.package, spec.version, context))
+        else
             print(string.format("error: cannot find package \"%s\"%s",
                 spec.package, context))
-            os.exit(1)
         end
-    end
-    local recipe_dir, recipe_filename
-    for _, dir in ipairs(dirs) do
-        recipe_filename = installer.find_recipe_filename(dir,
-            spec.package, spec.version)
-        if recipe_filename then
-            recipe_dir = dir
-            break
-        end
-    end
-    if not recipe_filename then
-        print(string.format("error: no recipe found for \"%s\" version %s%s.",
-            spec.package, spec.version, context))
         os.exit(1)
     end
+    spec.version = version
     local recipe_version = recipe_filename:gsub("^" ..
         util.pattern_escape(spec.package .. "_"), ""):gsub("%.lua$", "")
-    return recipe_dir, recipe_filename, recipe_version
+    return selected, recipe_filename, recipe_version
 end
 
 -- "<name> [options] <recipe-version> <digest>"
@@ -557,7 +559,7 @@ end
 
 -- Run the "dependencies" phase of a recipe: returns the declared
 -- dependencies and virtual packages, {dependencies = ..., provides = ...}.
-local function run_dependencies_phase(recipe_dir, recipe_filename, spec,
+local function run_dependencies_phase(recipe_path, content, spec,
         log_dirname, log_prefix)
     util.mkdir_p(getenv("LHELPER_TMPDIR") .. "/build")
     local ctx = {
@@ -570,8 +572,7 @@ local function run_dependencies_phase(recipe_dir, recipe_filename, spec,
     }
     util.write_file(ctx.log_stdout, "")
     util.write_file(ctx.log_stderr, "")
-    local deps, code, err_msg = recipe.run_recipe(
-        recipe_dir .. "/" .. recipe_filename, ctx)
+    local deps, code, err_msg = recipe.run_recipe(recipe_path, ctx, content)
     if not deps then
         recipe_error_report(code, err_msg, spec.package, log_dirname, log_prefix)
     end
@@ -584,22 +585,33 @@ end
 -- before running the recipe. Returns a partial install plan, to be
 -- completed with complete_install_plan once the dependencies are resolved.
 -- flags: {local_recipe=, rebuild=}; args: {package, [version], [options...]}.
-local function begin_install_plan(flags, args, config, log_dirname, required_by)
+local function begin_install_plan(flags, sources, args, config, log_dirname, required_by)
     local spec = parse_install_args(args)
-    local recipe_dir, recipe_filename, recipe_version =
-        resolve_recipe(flags, spec, required_by)
+    local source, recipe_filename, recipe_version =
+        resolve_recipe(flags, sources, spec, required_by)
+    local recipe_path = source.dir .. "/" .. recipe_filename
+    local content, private_recipe
+    if source.kind then
+        local err
+        content, err = util.read_file(recipe_path)
+        if not content then error(err, 0) end
+        private_recipe = md5.sumhexa(table.concat({source.kind, source.name,
+            source.location, recipe_filename, content}, "\0"))
+    end
     apply_env_config(config)
     util.setenv("package", spec.package)
     util.setenv("version", spec.version)
-    local deps = run_dependencies_phase(recipe_dir, recipe_filename, spec,
+    local deps = run_dependencies_phase(recipe_path, content, spec,
         log_dirname, "deps-")
     return {
         flags = flags,
         args = args,
         spec = spec,
-        recipe_dir = recipe_dir,
-        recipe_filename = recipe_filename,
+        recipe_path = recipe_path,
+        recipe_content = content,
         recipe_version = recipe_version,
+        catalog_name = source.kind and source.name or nil,
+        private_recipe = private_recipe,
         deps = deps,
     }
 end
@@ -608,8 +620,10 @@ end
 -- given registry lines, with everything else the install needs: the usage
 -- lines, the build environment digest and the package's registry line.
 local function complete_install_plan(plan, registry_lines, config)
-    plan.usage_lines = compute_package_list(plan.deps.dependencies, registry_lines)
-    plan.digest = build_env_digest(config, plan.usage_lines)
+    local usage_lines, uses_private = compute_package_list(plan.deps.dependencies, registry_lines)
+    plan.usage_lines = usage_lines
+    plan.private = plan.private_recipe ~= nil or uses_private
+    plan.digest = build_env_digest(config, plan)
     plan.package_line = make_package_line(plan.spec, plan.recipe_version,
         plan.digest)
     return plan
@@ -658,12 +672,13 @@ end
 -- options than it was given the options are recorded in extra_options and
 -- the pass is abandoned raising a {restart = true} error.
 local function resolve_plans_pass(requested, registry_lines, config,
-        log_dirname, extra_options, dep_flags)
+        log_dirname, extra_options, dep_flags, sources)
     local explicit = {}
     for _, request in ipairs(requested) do
         explicit[request.args[1]] = request
     end
     local prefer_system = system_libraries_preference(config)
+    local dep_sources = recipe_sources(dep_flags, sources)
     local lines = util.append_all({}, registry_lines)
     local plans, planned, resolving, stack = {}, {}, {}, {}
     local resolve
@@ -673,7 +688,7 @@ local function resolve_plans_pass(requested, registry_lines, config,
     local function satisfy(dependency, required_by)
         local dep_name = dependency:match("^%S+")
         local status, rc, entry = dependency_status(dependency, lines,
-            prefer_system, dep_flags)
+            prefer_system, dep_sources)
         if status == "ok" then return end
         if status == "mismatch" then
             local found = planned[dep_name]
@@ -722,7 +737,7 @@ local function resolve_plans_pass(requested, registry_lines, config,
         end
         resolving[name] = true
         stack[#stack + 1] = name
-        local plan = begin_install_plan(request.flags or {}, request.args,
+        local plan = begin_install_plan(request.flags or {}, sources, request.args,
             config, log_dirname, auto and required_by or nil)
         plan.auto = auto
         plan.required_by = required_by
@@ -736,10 +751,7 @@ local function resolve_plans_pass(requested, registry_lines, config,
         complete_install_plan(plan, lines, config)
         plans[#plans + 1] = plan
         planned[name] = plan
-        pkg.lines_add(lines, plan.package_line)
-        for _, provide_spec in ipairs(plan.deps.provides) do
-            lines[#lines + 1] = provide_spec .. " : " .. plan.package_line
-        end
+        pkg.register_lines(lines, plan.package_line, plan.deps.provides)
         return plan
     end
 
@@ -755,6 +767,8 @@ end
 -- repeated as long as the options of an automatically added package need to
 -- be extended.
 local function resolve_install_plans(requested, registry_lines, config, log_dirname)
+    if #requested == 0 then return {} end
+    local sources = catalog.available_sources()
     -- The automatically added packages share the recipe lookup and upload
     -- policy of the requested ones, but keep their own flags otherwise
     -- (e.g. they are not forced to rebuild).
@@ -765,7 +779,7 @@ local function resolve_install_plans(requested, registry_lines, config, log_dirn
     local extra_options = {}
     for _ = 1, RESOLVE_PASSES_LIMIT do
         local ok, result = pcall(resolve_plans_pass, requested, registry_lines,
-            config, log_dirname, extra_options, dep_flags)
+            config, log_dirname, extra_options, dep_flags, sources)
         if ok then return result end
         if not (type(result) == "table" and result.restart) then
             error(result, 0)
@@ -822,12 +836,12 @@ local function execute_install_plan(plan)
         options_tag = table.concat(spec.options, ""):gsub("^%-", "_")
     end
 
-    if #spec.options == 0 then
-        msg("Using recipe version " .. plan.recipe_version)
-    else
-        msg("Using recipe version " .. plan.recipe_version ..
-            " with options: " .. table.concat(spec.options, " "))
+    local recipe_info = "Using recipe version " .. plan.recipe_version
+    if plan.catalog_name then recipe_info = recipe_info .. " from " .. plan.catalog_name end
+    if #spec.options > 0 then
+        recipe_info = recipe_info .. " with options: " .. table.concat(spec.options, " ")
     end
+    msg(recipe_info)
     if pkg.is_installed(env_prefix, package) then
         pkg.remove_package_files(env_prefix, package)
         msg("Removed previously installed package \"" .. package .. "\"")
@@ -859,7 +873,7 @@ local function execute_install_plan(plan)
         not util.starts_with(spec.version, "git-")
     if can_use_saved and util.is_file(package_dir() .. "/" .. tar_package_filename) then
         msg("Found an existing package")
-    elseif can_use_saved and
+    elseif can_use_saved and not plan.private and
         check_remote_package(getenv("LHELPER_PACKAGE_VERSION"), tar_package_filename) then
         msg("Found an package in the remote location " .. LHELPER_WWW_DOMAIN)
         if not download_package(getenv("LHELPER_PACKAGE_VERSION"),
@@ -883,8 +897,8 @@ local function execute_install_plan(plan)
         }
         util.write_file(recipe_ctx.log_stdout, "")
         util.write_file(recipe_ctx.log_stderr, "")
-        local ok, code, err_msg = recipe.run_recipe(
-            plan.recipe_dir .. "/" .. plan.recipe_filename, recipe_ctx)
+        local ok, code, err_msg = recipe.run_recipe(plan.recipe_path, recipe_ctx,
+            plan.recipe_content)
         if not ok then
             recipe_error_report(code, err_msg, package, log_dirname, "")
         end
@@ -915,7 +929,7 @@ local function execute_install_plan(plan)
             os.exit(1)
         end
         if getenv("LH_SSH_KEY_PATH") ~= "" and getenv("LH_SSH_KEY_PORT") ~= "" and
-            not flags.local_recipe and not flags.no_upload then
+            not plan.private and not flags.local_recipe and not flags.no_upload then
             upload_package(getenv("LHELPER_PACKAGE_VERSION"), staging_tar)
         end
         os.rename(staging_tar, package_dir() .. "/" .. tar_package_filename)
